@@ -26,7 +26,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 RAW_BASE = "https://raw.githubusercontent.com/bryanwoo988/MYDownloader/main"
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -526,16 +526,46 @@ def _meta_values(page, names):
     return found
 
 
+LI_IMAGE_RE = re.compile(r"https://media\.licdn\.com/dms/image/[^\"'\s<>\\]+")
+# Pictures of people and companies on the page, not the post itself.
+LI_SKIP = ("profile-displayphoto", "profile-displaybackground", "profile-framedphoto",
+           "company-logo", "company-background", "school-logo", "group-logo")
+
+
 def _linkedin_images(page):
-    """Full-size images of a public LinkedIn post (one per image, largest variant)."""
-    page = html.unescape(page)
-    best = {}
-    for m in re.finditer(r"https://media\.licdn\.com/dms/image/[^\"'\s<>]+?feedshare-shrink_(\d+)[^\"'\s<>]*", page):
-        u, size = m.group(0), int(m.group(1))
-        key = re.sub(r"feedshare-shrink_\d+.*", "", u)
+    """Full-size images of a LinkedIn post (one per image, largest variant).
+
+    Post photos come in sizes like feedshare-shrink_800 / _2048_1536; carousels
+    and ads use other names (image-shrink_, sponsored..., document pages), so
+    take any post image and group the sizes of the same picture together."""
+    page = html.unescape(page).replace("\\u0026", "&").replace("\\/", "/")
+    best, order = {}, []
+    for u in LI_IMAGE_RE.findall(page):
+        if any(k in u for k in LI_SKIP):
+            continue
+        m = re.search(r"/dms/image/(?:v2/)?([^/]+)/([^/]+?)(?:_(\d+))?(?:_\d+)?/", u)
+        if not m:
+            continue
+        key = (m.group(1), re.sub(r"_\d+$", "", m.group(2)))
+        size = int(m.group(3) or 0)
+        if key not in best:
+            order.append(key)
         if key not in best or size > best[key][0]:
             best[key] = (size, u)
-    return [u for _, u in best.values()]
+    return [best[k][1] for k in order]
+
+
+def _linkedin_pages(url, page=""):
+    """The post page, then LinkedIn's public embed page, which shows public
+    posts (including image carousels) without logging in."""
+    found = []
+    for kind, num in re.findall(r"(activity|ugcPost|share)[:-](\d{15,25})", url + " " + page):
+        if (kind, num) not in found:
+            found.append((kind, num))
+    pages = []
+    for kind, num in found:
+        pages.append(f"https://www.linkedin.com/embed/feed/update/urn:li:{kind}:{num}")
+    return pages
 
 
 def _download(url, referer=None):
@@ -569,13 +599,35 @@ def run_webpage(url, platform):
 
     urls = []
     if platform == "linkedin":
-        urls = _linkedin_images(page)
+        # The embed page holds only this post; the full page can also show
+        # photos of other posts, so it is the second choice.
+        urls, tried = [], []
+        for embed in _linkedin_pages(url, page):
+            if urls:
+                break
+            tried.append(embed)
+            try:
+                with http_open(embed) as r:
+                    urls = _linkedin_images(r.read(3_000_000).decode("utf-8", "replace"))
+            except Exception as e:
+                log.warning("linkedin embed %s failed: %s", embed, e)
+        if not urls:
+            tried.append(url)
+            urls = _linkedin_images(page)
+        log.info("linkedin: %d image(s) from %s", len(urls), tried)
+        if not urls:
+            kinds = sorted(set(re.findall(r"/dms/image/(?:v2/)?[^/]+/([a-z-]+)", html.unescape(page))))
+            log.info("linkedin: image kinds on page: %s; login wall: %s", kinds,
+                     "authwall" in page or "login" in page[:5000].lower())
     if not urls:
         urls = _meta_values(page, {"og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream"})
     if not urls:
         urls = _meta_values(page, {"og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src"})
     seen, ordered = set(), []
     for u in urls:
+        # static.licdn.com etc. serve site artwork such as "Posted on LinkedIn".
+        if host_of(u).startswith("static."):
+            continue
         if u.startswith("http") and u not in seen:
             seen.add(u)
             ordered.append(u)

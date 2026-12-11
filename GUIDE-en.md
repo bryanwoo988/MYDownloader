@@ -76,8 +76,7 @@ Add these actions in order:
 | 7 | **Show Notification** | Body: the result of **Execute Long Command** |
 | 8 | **If** | Condition: **Contents of Folder · has any value** |
 | 9 | ↳ **Save to Photo Album** | Input: **Contents of Folder**; album: **Recents** |
-| 10 | ↳ **Delete Files** | Input: **Contents of Folder**; expand it and turn **Confirm Before Deleting** off |
-| 11 | **End If** | Added automatically with "If" |
+| 10 | **End If** | Added automatically with "If" |
 
 **Text for step 4** (two lines):
 
@@ -88,7 +87,9 @@ python3 mydl/mydl.py "[Item from List]"
 
 Don't type `[Item from List]`. Tap between the quotes and pick the **Item from List** variable from the bar above the keyboard; it shows up as a small blue chip.
 
-Steps 9 and 10 go between **If** and **Otherwise**. Leave **Otherwise** empty.
+Step 9 goes between **If** and **Otherwise**. Leave **Otherwise** empty.
+
+No "Delete Files" step is needed: the engine empties the out folder at the start of the next download. (iOS always asks before a shortcut deletes another app's files, so the engine does it instead.)
 
 #### iOS 26 or earlier
 

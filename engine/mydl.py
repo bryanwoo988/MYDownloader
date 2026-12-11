@@ -9,7 +9,7 @@
 #   python3 mydl.py lang zh|en                           change message language
 #
 # Downloads go to:
-#   iPhone : <this folder>/out/    (the Shortcut saves them to Photos and empties it)
+#   iPhone : <this folder>/out/    (the Shortcut saves them to Photos; the next run empties it)
 #   Android: Pictures/MYDownloader and Movies/MYDownloader
 # Anything Photos cannot take (audio, webm...) goes to <this folder>/files/.
 
@@ -26,7 +26,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 RAW_BASE = "https://raw.githubusercontent.com/bryanwoo988/MYDownloader/main"
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -532,6 +532,11 @@ def download(text):
     if not url:
         return False, t("no_url")
     reset_dir(WORK)
+    if not IS_TERMUX:
+        # The Shortcut saved last run's files to Photos already. Clearing them here
+        # means the Shortcut needs no "Delete Files" step (iOS always asks before
+        # deleting files in another app's folder) and nothing is saved twice.
+        reset_dir(OUT)
     ensure_dirs()
     url = clean_url(resolve_short_link(url))
     key, name = detect_platform(url)

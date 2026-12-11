@@ -26,7 +26,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 RAW_BASE = "https://raw.githubusercontent.com/bryanwoo988/MYDownloader/main"
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -43,7 +43,7 @@ ANDROID_MOVIES = "/sdcard/Movies/MYDownloader"
 
 PHOTO_EXT = {"jpg", "jpeg", "png", "gif", "heic", "heif", "webp"}
 VIDEO_EXT = {"mp4", "mov", "m4v"}
-JUNK_EXT = {"part", "ytdl", "json", "tmp", "temp", "description", "txt"}
+JUNK_EXT = {"part", "ytdl", "json", "tmp", "temp", "description", "txt", "js"}
 
 MAX_ITEMS = 30
 UA_BROWSER = ("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 "
@@ -357,8 +357,60 @@ class _YtdlLogger:
         log.error("yt-dlp: %s", msg)
 
 
+_node_patched = [False]
+
+
+def patch_node_for_ashell():
+    """yt-dlp sends YouTube's challenge script to node through stdin ("node -").
+    In a-Shell that pipe never closes and node waits forever. Give node the
+    script as a file instead, with a time limit so it can never hang."""
+    if IS_TERMUX or _node_patched[0]:
+        return
+    _node_patched[0] = True
+    try:
+        import subprocess
+        from yt_dlp.extractor.youtube.jsc._builtin import node as jsc_node
+        from yt_dlp.extractor.youtube.jsc.provider import JsChallengeProviderError
+    except Exception as e:
+        log.warning("node patch not applied: %s", e)
+        return
+
+    def run_js_from_file(self, script, /):
+        os.makedirs(WORK, exist_ok=True)
+        path = os.path.join(WORK, "_challenge.js")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(script)
+        cmd = [self.runtime_info.path, path]
+        self.logger.debug(f"Running node from file: {' '.join(cmd)}")
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True)
+            try:
+                stdout, stderr = proc.communicate(timeout=90)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                raise JsChallengeProviderError("node took longer than 90 seconds")
+        finally:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        stderr = self._clean_stderr(stderr or "")
+        if proc.returncode or stderr:
+            raise JsChallengeProviderError(
+                f"Error running node (returncode: {proc.returncode}): {stderr.strip()[:500]}")
+        return stdout
+
+    jsc_node.NodeJCP._run_js_runtime = run_js_from_file
+    log.info("node runs challenge scripts from a file (a-Shell)")
+
+
 def run_ytdlp(url):
     import yt_dlp
+    patch_node_for_ashell()
 
     def hook(d):
         if d.get("status") == "downloading":

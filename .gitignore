@@ -1,0 +1,9 @@
+cookies.txt
+*.cookies.txt
+mydl/
+work/
+out/
+files/
+log.txt
+config.json
+__pycache__/

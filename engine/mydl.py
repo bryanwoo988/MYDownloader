@@ -26,7 +26,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 RAW_BASE = "https://raw.githubusercontent.com/bryanwoo988/MYDownloader/main"
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -408,7 +408,7 @@ def patch_node_for_ashell():
     log.info("node runs challenge scripts from a file (a-Shell)")
 
 
-def run_ytdlp(url):
+def run_ytdlp(url, platform=None):
     import yt_dlp
     patch_node_for_ashell()
 
@@ -448,12 +448,45 @@ def run_ytdlp(url):
     }
     if os.path.isfile(COOKIES):
         opts["cookiefile"] = COOKIES
+    # Instagram posts mix photos and videos. yt-dlp reads every item but only
+    # downloads videos; for photos it still knows the full-size image URL.
+    with_photos = platform == "instagram"
+    if with_photos:
+        opts["ignore_no_formats_error"] = True
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             with yt_dlp.YoutubeDL(opts) as ydl:
-                ydl.download([url])
+                if not with_photos:
+                    ydl.download([url])
+                    return
+                info = ydl.extract_info(url, download=False)
+                if info.get("_type") == "playlist":
+                    entries = [e for e in (info.get("entries") or []) if e]
+                else:
+                    entries = [info]
+                for n, entry in enumerate(entries[:MAX_ITEMS], 1):
+                    progress(f"Item {n} of {len(entries)}")
+                    if entry.get("requested_formats") or entry.get("url"):
+                        ydl.process_info(entry)
+                    else:
+                        photo = best_photo_url(entry)
+                        if photo:
+                            _download(photo, referer="https://www.instagram.com/")
     except Exception as e:
         raise EngineError(f"yt-dlp: {e}")
+
+
+def best_photo_url(entry):
+    """Largest image yt-dlp lists for an item (Instagram lists the photo itself here)."""
+    best, best_size = None, -1
+    for t in entry.get("thumbnails") or []:
+        u = t.get("url")
+        if not u:
+            continue
+        size = (t.get("width") or 0) * (t.get("height") or 0)
+        if size >= best_size:
+            best, best_size = u, size
+    return best or entry.get("thumbnail")
 
 
 def run_gallerydl(url):
@@ -561,7 +594,7 @@ def run_webpage(url, platform):
 #   gallery-dl first where posts mix photos and videos (it gets both);
 #   yt-dlp first where posts are mostly videos.
 ENGINE_ORDER = {
-    "instagram": ("gallery-dl", "yt-dlp", "web"),
+    "instagram": ("yt-dlp", "gallery-dl", "web"),
     "youtube": ("yt-dlp",),
     "tiktok": ("yt-dlp", "gallery-dl", "web"),
     "facebook": ("yt-dlp", "web"),
@@ -607,7 +640,7 @@ def download(text):
     log.info("url=%s platform=%s ffmpeg=%s", url, key, have_ffmpeg())
 
     runners = {
-        "yt-dlp": lambda: run_ytdlp(url),
+        "yt-dlp": lambda: run_ytdlp(url, key),
         "gallery-dl": lambda: run_gallerydl(url),
         "web": lambda: run_webpage(url, key),
     }

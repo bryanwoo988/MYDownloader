@@ -26,7 +26,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 RAW_BASE = "https://raw.githubusercontent.com/bryanwoo988/MYDownloader/main"
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -206,9 +206,17 @@ def resolve_short_link(url):
         return url
     try:
         with http_open(url) as r:
-            final = r.geturl()
-            log.info("resolved %s -> %s", url, final)
-            return final or url
+            final = r.geturl() or url
+            body = r.read(500_000).decode("utf-8", "replace") if host_of(final) == "lnkd.in" else ""
+        if body:
+            # lnkd.in can show an in-between page instead of redirecting;
+            # the real link is in that page.
+            m = re.search(r'https?://(?:www\.)?linkedin\.com/(?:posts|feed/update|pulse)/[^"\'<>\s]+',
+                          html.unescape(body))
+            if m:
+                final = m.group(0)
+        log.info("resolved %s -> %s", url, final)
+        return final
     except Exception as e:
         log.warning("could not resolve %s: %s", url, e)
         return url
@@ -532,7 +540,7 @@ LI_SKIP = ("profile-displayphoto", "profile-displaybackground", "profile-framedp
            "company-logo", "company-background", "school-logo", "group-logo")
 
 
-def _linkedin_images(page):
+def _linkedin_images(page, post_only=False):
     """Full-size images of a LinkedIn post (one per image, largest variant).
 
     Post photos come in sizes like feedshare-shrink_800 / _2048_1536; carousels
@@ -542,6 +550,10 @@ def _linkedin_images(page):
     best, order = {}, []
     for u in LI_IMAGE_RE.findall(page):
         if any(k in u for k in LI_SKIP):
+            continue
+        # On a full page (not the embed page) only "feedshare" pictures are
+        # surely the post's own; anything else may be a banner or another post.
+        if post_only and "feedshare" not in u:
             continue
         m = re.search(r"/dms/image/(?:v2/)?([^/]+)/([^/]+?)(?:_(\d+))?(?:_\d+)?/", u)
         if not m:
@@ -613,12 +625,15 @@ def run_webpage(url, platform):
                 log.warning("linkedin embed %s failed: %s", embed, e)
         if not urls:
             tried.append(url)
-            urls = _linkedin_images(page)
+            urls = _linkedin_images(page, post_only=True)
         log.info("linkedin: %d image(s) from %s", len(urls), tried)
         if not urls:
             kinds = sorted(set(re.findall(r"/dms/image/(?:v2/)?[^/]+/([a-z-]+)", html.unescape(page))))
             log.info("linkedin: image kinds on page: %s; login wall: %s", kinds,
                      "authwall" in page or "login" in page[:5000].lower())
+        if not urls:
+            title = re.search(r"<title[^>]*>([^<]{0,150})", page)
+            raise EngineError(f"linkedin: no post photos found (page: {title.group(1).strip() if title else '?'})")
     if not urls:
         urls = _meta_values(page, {"og:video:secure_url", "og:video:url", "og:video", "twitter:player:stream"})
     if not urls:
@@ -662,6 +677,8 @@ ENGINE_ORDER = {
 
 def hint_for(errors, platform):
     text = " ".join(errors).lower()
+    if "no post photos found" in text:
+        return t("hint_private")
     if platform == "youtube" and ("sign in to confirm" in text or "bot" in text or "po token" in text or "403" in text):
         return t("hint_youtube")
     if any(k in text for k in ("login", "log in", "cookies", "sign in", "authentication", "401", "rate-limit", "rate limit")):

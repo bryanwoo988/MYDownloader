@@ -26,7 +26,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 RAW_BASE = "https://raw.githubusercontent.com/bryanwoo988/MYDownloader/main"
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -133,7 +133,7 @@ def progress(text, percent=None):
     if IS_TERMUX:
         return
     now = time.time()
-    if percent is not None and now - _last_progress[0] < 1.5:
+    if now - _last_progress[0] < 1.0:
         return
     _last_progress[0] = now
     text = re.sub(r"[^\w %./()-]", "", text)[:60]
@@ -333,11 +333,22 @@ def have_ffmpeg():
 
 
 class _YtdlLogger:
+    """Sends yt-dlp messages to log.txt, and reports each step as progress so
+    iOS sees the long command is alive during the slow, non-download steps
+    (page fetch, YouTube JavaScript challenge, merging)."""
+
+    def _step(self, msg):
+        m = re.match(r"\[(\w+)\][^:]*:\s*(.*)", msg or "")
+        if m and not msg.startswith("[debug]"):
+            progress(f"{m.group(1)} {m.group(2)}")
+
     def debug(self, msg):
         log.debug("yt-dlp: %s", msg)
+        self._step(msg)
 
     def info(self, msg):
         log.info("yt-dlp: %s", msg)
+        self._step(msg)
 
     def warning(self, msg):
         log.warning("yt-dlp: %s", msg)
@@ -372,6 +383,7 @@ def run_ytdlp(url):
         "playlistend": MAX_ITEMS,
         "overwrites": True,
         "quiet": True,
+        "verbose": True,  # only goes to log.txt, via the logger
         "no_warnings": False,
         "noprogress": True,
         "logger": _YtdlLogger(),
@@ -550,6 +562,7 @@ def download(text):
     errors = []
     for engine in ENGINE_ORDER.get(key, ENGINE_ORDER["other"]):
         log.info("trying %s", engine)
+        started = time.time()
         try:
             runners[engine]()
         except EngineError as e:
@@ -558,6 +571,7 @@ def download(text):
         except Exception as e:  # an engine bug must not stop the next engine
             errors.append(f"{engine}: {e!r}")
             log.exception("%s crashed", engine)
+        log.info("%s finished in %.1fs", engine, time.time() - started)
         if media_files():
             break
         reset_dir(WORK)

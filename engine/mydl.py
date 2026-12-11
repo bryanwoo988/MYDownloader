@@ -602,7 +602,7 @@ def self_check():
         f"{ok(sys.version_info >= (3, 9))} Python {sys.version.split()[0]}",
         f"{ok(y != '-')} yt-dlp {y}",
         f"{ok(g != '-')} gallery-dl {g}",
-        f"{ok(ff)} ffmpeg: {'OK' if ff else '没有 / missing  →  pkg install ffmpeg'}",
+        f"{ok(ff)} ffmpeg: {'OK' if ff else ('没有 / missing  →  pkg install ffmpeg' if IS_TERMUX else '没有 / missing')}",
         f"{ok(js)} JavaScript (YouTube): {js or '没有 / not found'}",
         f"{'🍪' if os.path.isfile(COOKIES) else '  '} cookies.txt: {'有 / found' if os.path.isfile(COOKIES) else '没有 / none (optional)'}",
         f"📂 {OUT if not IS_TERMUX else ANDROID_PICTURES + ' , ' + ANDROID_MOVIES}",

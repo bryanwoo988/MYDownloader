@@ -29,9 +29,6 @@
 pip install yt-dlp yt-dlp-ejs gallery-dl
 ```
 ```
-pkg install ffmpeg
-```
-```
 mkdir -p mydl
 ```
 ```
